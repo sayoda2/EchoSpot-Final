@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "771674428720",
+    "project_id": "echospot-a0dec",
+    "storage_bucket": "echospot-a0dec.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:771674428720:android:e38ffc6faf0882fdb9a4f5",
+        "android_client_info": {
+          "package_name": "com.anu.echospot"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCF60XCyN-5hMdxE4kCXGaarluBm-Qqq8Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

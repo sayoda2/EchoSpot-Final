@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function me(uid) { return signedIn() && request.auth.uid == uid; }
+    function str(value, max) { return value is string && value.size() > 0 && value.size() <= max; }
+    match /users/{uid} {
+      allow read, delete: if me(uid);
+      allow create, update: if me(uid)
+        && request.resource.data.keys().hasOnly(['username','email'])
+        && str(request.resource.data.username, 200)
+        && request.resource.data.email == request.auth.token.email;
+    }
+    match /stories/{id} {
+      allow read: if signedIn();
+      allow create: if me(request.resource.data.userId)
+        && request.resource.data.keys().hasOnly(['storyId','userId','username','placeId','placeName','title','description','imageUrl','createdAt'])
+        && request.resource.data.storyId == id
+        && request.resource.data.username == get(/databases/$(db)/documents/users/$(request.auth.uid)).data.username
+        && str(request.resource.data.placeId, 300)
+        && str(request.resource.data.placeName, 500)
+        && str(request.resource.data.title, 120)
+        && str(request.resource.data.description, 5000)
+        && (request.resource.data.imageUrl == null || str(request.resource.data.imageUrl, 4000))
+        && request.resource.data.createdAt == request.time;
+      allow delete: if me(resource.data.userId);
+    }
+    match /favorites/{id} {
+      function validFavorite() {
+        return me(request.resource.data.userId)
+          && request.resource.data.keys().hasOnly(['userId','placeId','name','category','lat','lon','address','info'])
+          && str(request.resource.data.placeId, 300)
+          && id == request.auth.uid + '_' + request.resource.data.placeId
+          && str(request.resource.data.name, 500)
+          && request.resource.data.category in ['Historical','Park','Restaurant','Attraction']
+          && request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+          && request.resource.data.lon is number && request.resource.data.lon >= -180 && request.resource.data.lon <= 180
+          && request.resource.data.address is string && request.resource.data.address.size() <= 2000
+          && request.resource.data.info is map;
+      }
+      allow read, delete: if me(resource.data.userId);
+      allow create: if validFavorite();
+      allow update: if me(resource.data.userId) && validFavorite();
+    }
+    match /communityPlaces/{id} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 300;
+      allow create: if signedIn() && me(request.resource.data.userId)
+        && request.resource.data.keys().hasOnly(['userId','name','category','address','description','lat','lon','createdAt'])
+        && str(request.resource.data.name, 120)
+        && str(request.resource.data.address, 300)
+        && request.resource.data.description is string && request.resource.data.description.size() <= 1000
+        && request.resource.data.category in ['Historical','Park','Restaurant','Attraction']
+        && request.resource.data.lat is number && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+        && request.resource.data.lon is number && request.resource.data.lon >= -180 && request.resource.data.lon <= 180
+        && request.resource.data.createdAt == request.time;
+      allow delete: if me(resource.data.userId);
+    }
+    match /chatRooms/{room}/messages/{id} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 100;
+      allow create: if signedIn()
+        && (room == 'community' || room.matches('place_[A-Za-z0-9_-]+'))
+        && request.resource.data.keys().hasOnly(['userId','username','text','createdAt','readBy'])
+        && me(request.resource.data.userId)
+        && str(request.resource.data.username, 200)
+        && request.resource.data.username == getAfter(/databases/$(db)/documents/users/$(request.auth.uid)).data.username
+        && str(request.resource.data.text, 1000)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.readBy is list && request.resource.data.readBy.size() == 0;
+      allow update: if signedIn() && resource.data.userId != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+        && request.resource.data.readBy is list && resource.data.readBy is list
+        && !(request.auth.uid in resource.data.readBy)
+        && request.resource.data.readBy.size() == resource.data.readBy.size() + 1
+        && request.resource.data.readBy.size() <= 500
+        && request.resource.data.readBy.toSet() == resource.data.readBy.toSet().union([request.auth.uid].toSet());
+      allow delete: if me(resource.data.userId);
+    }
+  }
+}
