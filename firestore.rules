@@ -77,5 +77,87 @@ service cloud.firestore {
         && request.resource.data.readBy.toSet() == resource.data.readBy.toSet().union([request.auth.uid].toSet());
       allow delete: if me(resource.data.userId);
     }
+    // Private conversations: only the two participants may read content.
+    match /chatDirectory/{uid} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 100;
+      allow create, update: if me(uid) && request.resource.data.keys().hasOnly(['username']) && str(request.resource.data.username, 200);
+      allow delete: if me(uid);
+    }
+    match /privateRooms/{roomId} {
+      function member() { return signedIn() && request.auth.uid in resource.data.members; }
+      function roomMember() { return signedIn() && request.auth.uid in get(/databases/$(db)/documents/privateRooms/$(roomId)).data.members; }
+      function roomAfterMember() { return signedIn() && request.auth.uid in getAfter(/databases/$(db)/documents/privateRooms/$(roomId)).data.members; }
+      allow get: if signedIn() && (!exists(/databases/$(db)/documents/privateRooms/$(roomId)) || member());
+      allow list: if member() && request.query.limit <= 100;
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['members','lastSender','lastText','lastAt','seenBy'])
+        && request.resource.data.members is list && request.resource.data.members.size() == 2
+        && request.resource.data.members[0] is string && request.resource.data.members[1] is string
+        && request.resource.data.members[0] != request.resource.data.members[1]
+        && request.auth.uid in request.resource.data.members
+        && roomId == request.resource.data.members[0] + '_' + request.resource.data.members[1]
+        && exists(/databases/$(db)/documents/chatDirectory/$(request.resource.data.members[0]))
+        && exists(/databases/$(db)/documents/chatDirectory/$(request.resource.data.members[1]))
+        && request.resource.data.lastSender == '' && request.resource.data.lastText == ''
+        && request.resource.data.lastAt == request.time && request.resource.data.seenBy == request.resource.data.members;
+      allow update: if member() && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenBy'])
+          && request.resource.data.seenBy is list
+          && request.resource.data.seenBy.toSet() == resource.data.seenBy.toSet().union([request.auth.uid].toSet())
+          && request.resource.data.seenBy.size() <= 2)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSender','lastText','lastAt','seenBy','lastMessageId'])
+          && request.resource.data.lastSender == request.auth.uid && str(request.resource.data.lastText, 1000)
+          && request.resource.data.lastAt == request.time && request.resource.data.seenBy == [request.auth.uid]
+          && str(request.resource.data.lastMessageId, 100)
+          && !exists(/databases/$(db)/documents/privateRooms/$(roomId)/messages/$(request.resource.data.lastMessageId))
+          && getAfter(/databases/$(db)/documents/privateRooms/$(roomId)/messages/$(request.resource.data.lastMessageId)).data.sender == request.auth.uid
+          && getAfter(/databases/$(db)/documents/privateRooms/$(roomId)/messages/$(request.resource.data.lastMessageId)).data.text == request.resource.data.lastText));
+      match /messages/{id} {
+        allow get: if roomMember();
+        allow list: if roomMember() && request.query.limit <= 100;
+        allow create: if roomMember() && request.resource.data.keys().hasOnly(['sender','text','createdAt','callId'])
+          && request.resource.data.sender == request.auth.uid && str(request.resource.data.text, 1000)
+          && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(db)/documents/privateRooms/$(roomId)).data.lastMessageId == id
+          && (!('callId' in request.resource.data) || (str(request.resource.data.callId, 100)
+            && get(/databases/$(db)/documents/privateRooms/$(roomId)/calls/$(request.resource.data.callId)).data.caller == request.auth.uid));
+      }
+      match /calls/{callId} {
+        function validSdp(value, type) { return value is map && value.keys().hasOnly(['sdp','type']) && value.type == type && str(value.sdp, 100000); }
+        allow get: if roomMember();
+        allow create: if roomMember() && request.resource.data.keys().hasOnly(['caller','offer','status','createdAt'])
+          && request.resource.data.caller == request.auth.uid && validSdp(request.resource.data.offer,'offer')
+          && request.resource.data.status == 'ringing' && request.resource.data.createdAt == request.time;
+        allow update: if roomMember() && (
+          (resource.data.status == 'ringing' && resource.data.caller != request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer','status'])
+            && request.resource.data.status == 'accepted' && validSdp(request.resource.data.answer,'answer'))
+          || (resource.data.status in ['ringing','accepted'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status == 'ended'));
+        match /ice/{id} {
+          allow get: if roomMember();
+          allow list: if roomMember() && request.query.limit <= 200;
+          allow create: if roomMember() && request.resource.data.keys().hasOnly(['sender','candidate','sdpMid','sdpMLineIndex'])
+            && request.resource.data.sender == request.auth.uid && str(request.resource.data.candidate, 4000)
+            && (request.resource.data.sdpMid == null || request.resource.data.sdpMid is string)
+            && (request.resource.data.sdpMLineIndex == null || request.resource.data.sdpMLineIndex is int)
+            && get(/databases/$(db)/documents/privateRooms/$(roomId)/calls/$(callId)).data.status in ['ringing','accepted'];
+        }
+      }
+    }
+
+    // Private device registration for server-side push delivery.
+    match /pushTokens/{token} {
+      allow get: if signedIn() && resource.data.uid == request.auth.uid;
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid','updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid','updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
   }
 }

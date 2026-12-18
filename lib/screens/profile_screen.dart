@@ -1,3 +1,4 @@
+import '../services/push_service.dart';
 import 'package:flutter/material.dart';
 import '../services/firebase_service.dart';
 import '../widgets/empty_state.dart';
@@ -15,7 +16,7 @@ class ProfileScreen extends StatelessWidget {
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
       ]));
-    if (ok == true && context.mounted) await FirebaseService.auth.signOut();
+    if (ok == true && context.mounted) { await PushService.beforeLogout(); await FirebaseService.auth.signOut(); }
   }
   @override
   Widget build(BuildContext context) => StreamBuilder(stream: FirebaseService.auth.userChanges(), builder: (context, snap) {
